@@ -1,0 +1,37 @@
+{
+  "summary": "Phase 2 add-ons tested end-to-end. Backend: 14/15 pytest tests pass (plans, auth/me plan fields, /comps graceful fallback, /search sold_* + EPN affiliate wrap, billing checkout, webhook, Elite /ebay/my-listings returning 50 real listings, Lite blocked with 402 plan_upgrade_required, watchlist/portfolio/AI daily caps). Frontend: /pricing shows 3 plan cards with Current Plan badge for Elite, nav-pricing link + plan-chip (shows 'Elite') in Layout, upgrade-pro-btn triggers Stripe checkout XHR returning valid Stripe URL, Portfolio shows load-ebay-listings-btn for Elite (loads 50 listings in ebay-listings-grid) and upgrade-for-ebay-btn for Lite, Dashboard search shows both Active Avg and Sold Avg columns. One real backend bug: /api/billing/status/{id} returns 500 when the Stripe checkout session cannot be retrieved (e.g., session not found upstream) — should fallback to stored DB payment_status.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/billing/status/{session_id}", "issue": "Returns 500 Internal Server Error when Stripe's get_checkout_status raises CheckoutError (e.g., 'No such checkout.session'). _apply_paid_plan should catch the CheckoutError and return the stored payment_transactions row (payment_status='initiated') instead of propagating 500. This breaks the Pricing page post-Stripe polling flow for expired/invalid sessions."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_phase2.py",
+    "/app/test_reports/pytest/phase2_results.xml"
+  ],
+  "action_items": [
+    "Wrap stripe.get_checkout_status call in _apply_paid_plan (server.py:797) in try/except CheckoutError; on failure, return existing tx row without mutation so /billing/status/{id} degrades gracefully to 200 with stored status rather than 500."
+  ],
+  "critical_code_review_comments": [
+    "Error handling in /api/billing/status is fragile: any upstream Stripe exception bubbles as 500; it should surface stored DB state for idempotent polling.",
+    "affiliate_wrap() uses EBAY_EPN_CAMPAIGN_ID default 'YOUR_EPN_CAMPAIGN_ID' placeholder — fine for testing but must be replaced with real campid in production to actually earn EPN commissions.",
+    "Stripe webhook error logged as 'Unexpected error processing webhook: type' — emergentintegrations .handle_webhook probably raises on malformed body; current HTTPException(400) is fine, but verify real Stripe signed payloads once live.",
+    "server.py is ~937 lines — acceptable but approaching the 700-line guideline; splitting into routers (auth/search/billing/ebay/gating) would improve maintainability."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_phase2.py (new — 15 Phase 2 tests)"
+  ],
+  "success_rate": {"backend": "93% (14/15)", "frontend": "100%"},
+  "test_credentials": "Seeded in mongo (test_database): user_id='elite-test' session_token='elite_session' plan=elite (expires 2030); user_id='lite-test' session_token='lite_session' plan=lite. Bearer header auth + cookie auth both verified working.",
+  "seed_data_creation": "test_phase2.py auto-seeds elite-test and lite-test users via pymongo fixture. Watchlist/portfolio/ai_usage test rows are cleaned up after each gating test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Elite session returns 50 real eBay listings (user's actual account). /api/comps returns empty items[] with note field due to eBay Finding API entitlement — EXPECTED per problem statement, not a bug. /api/search sold_count will be 0 for the same reason. EPN affiliate wrap confirmed in item_web_url. Only fix needed is the billing_status 500→graceful fallback.",
+  "rca of the issue": "Reproduction: POST /api/billing/checkout (pro plan, elite_session) creates a Stripe test session and inserts payment_transactions row with payment_status='initiated'. GET /api/billing/status/<that session_id> then calls _apply_paid_plan → stripe.get_checkout_status(session_id) which raises CheckoutError 'No such checkout.session' (sk_test_emergent key appears to not be able to retrieve sessions it just created, or session is ephemeral). The exception is uncaught → FastAPI returns 500. Mitigation: wrap the stripe.get_checkout_status call in try/except CheckoutError; on failure return tx dict unchanged, so the endpoint returns the stored initiated status with 200."
+}

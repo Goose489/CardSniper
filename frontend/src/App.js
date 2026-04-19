@@ -1,54 +1,62 @@
-import { useEffect } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
+import { Toaster } from "sonner";
+import Landing from "@/components/Landing";
+import AuthCallback from "@/components/AuthCallback";
+import Layout from "@/components/Layout";
+import Dashboard from "@/components/Dashboard";
+import Watchlist from "@/components/Watchlist";
+import Portfolio from "@/components/Portfolio";
+import Pricing from "@/components/Pricing";
+import ProtectedRoute from "@/components/ProtectedRoute";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
-
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
+function AppRouter() {
+    const location = useLocation();
+    // REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
+    // Synchronous check for session_id in URL fragment — must run before ProtectedRoute
+    if (location.hash?.includes("session_id=")) {
+        return <AuthCallback />;
     }
-  };
-
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
-
-  return (
-    <div>
-      <header className="App-header">
-        <a
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
-  );
-};
+    return (
+        <Routes>
+            <Route path="/" element={<Landing />} />
+            <Route
+                element={
+                    <ProtectedRoute>
+                        <Layout />
+                    </ProtectedRoute>
+                }
+            >
+                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/watchlist" element={<Watchlist />} />
+                <Route path="/portfolio" element={<Portfolio />} />
+                <Route path="/pricing" element={<Pricing />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+    );
+}
 
 function App() {
-  return (
-    <div className="App">
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
-    </div>
-  );
+    return (
+        <div className="App dark">
+            <Toaster
+                theme="dark"
+                position="top-right"
+                toastOptions={{
+                    style: {
+                        background: "#141414",
+                        border: "1px solid rgba(255,255,255,0.1)",
+                        color: "#fff",
+                        borderRadius: "2px",
+                    },
+                }}
+            />
+            <BrowserRouter>
+                <AppRouter />
+            </BrowserRouter>
+        </div>
+    );
 }
 
 export default App;
