@@ -794,7 +794,11 @@ async def _apply_paid_plan(session_id: str) -> Dict[str, Any]:
         return tx
 
     stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url="")
-    status = await stripe.get_checkout_status(session_id)
+    try:
+        status = await stripe.get_checkout_status(session_id)
+    except Exception as e:
+        logger.warning(f"Stripe get_checkout_status failed for {session_id}: {e}")
+        return tx  # Graceful fallback: return stored status
 
     update = {
         "payment_status": status.payment_status,

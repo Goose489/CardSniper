@@ -35,6 +35,15 @@ Build a Card Sniper web app for tracking and buying sports cards in real time. F
 - ✅ Dark tactical theme (Chivo + DM Sans + JetBrains Mono, #00FF66 neon green)
 - ✅ data-testid attributes on all interactive elements
 
+## What's Been Implemented (Phase 2 — Feb 2026)
+- ✅ **Sold comps**: `/api/comps` endpoint + parallel sold-comp fetch in `/api/search` (eBay Finding API `findCompletedItems`). Graceful fallback when app lacks Finding API entitlement.
+- ✅ **Monetization**: 3 subscription tiers (Lite $0 / Pro $9 / Elite $29) via Stripe Checkout. `/api/plans`, `/api/billing/checkout`, `/api/billing/status/{id}`, `/api/webhook/stripe`. New collections: `payment_transactions`, `ai_usage`. Plan upgrades last 30 days.
+- ✅ **eBay Partner Network affiliate**: `affiliate_wrap()` helper auto-injects `mkevt/mkcid/mkrid/campid/toolid` query params into every outbound eBay URL returned by backend. Uses `EBAY_EPN_CAMPAIGN_ID` env var (placeholder until user adds real Campaign ID).
+- ✅ **eBay Account Connect (Elite only)**: `/api/ebay/my-listings` calls eBay Trading API `GetMyeBaySelling` with user's IAF token, returns 50 active listings. Integrated into Portfolio page as "My eBay Active Listings" section.
+- ✅ **Feature gating**: per-plan caps on watchlist (5/50/∞), portfolio (10/100/∞), AI estimates/day (3/50/∞), auto-refresh (Pro+), Elite-only eBay connect. 402 errors with `{error, cap, plan}` payload; frontend toasts guide user to upgrade.
+- ✅ **Pricing page** (`/pricing`): 3 tier cards with feature matrix, highlighted "Most Popular" on Pro, plan chip in header showing current plan.
+- ✅ **Graceful billing status fallback**: `/api/billing/status` returns stored DB status if Stripe API call fails (bug fix from iteration 2).
+
 ## Prioritized Backlog
 ### P1 (Post-MVP)
 - Email alerts via Resend (user didn't provide key in v1)
