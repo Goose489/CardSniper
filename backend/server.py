@@ -94,10 +94,18 @@ _SET_TOKENS = [
     "finest", "skybox", "hoops", "contenders", "national treasures", "immaculate", "flawless",
     "allen ginter", "gypsy queen", "refractor", "rookie",
 ]
+# Parallel/color tokens — these drastically affect card value, must be part of signature
+_PARALLEL_TOKENS = [
+    "red refractor", "gold refractor", "orange refractor", "blue refractor", "green refractor",
+    "purple refractor", "pink refractor", "black refractor", "aqua refractor", "teal refractor",
+    "superfractor", "xfractor", "pulsar", "sepia", "camo", "mojo", "silver prizm", "gold prizm",
+    "red prizm", "blue prizm", "green prizm", "purple prizm", "orange prizm", "black prizm",
+    "auto", "autograph", "patch", "1/1", "one of one",
+]
 
 def card_signature(title: str) -> str:
     """Extract a signature that identifies the SAME card across listings.
-    Combines (year, set_token, card_number, grade). Used to group comps per-card."""
+    Combines (year, set_token, parallel, card_number, grade). Used to group comps per-card."""
     if not title:
         return ""
     t = title.lower()
@@ -112,11 +120,20 @@ def card_signature(title: str) -> str:
         if tok in t:
             set_token = tok.replace(" ", "-")
             break
-    # Require at least year + grade for a valid signature
+    parallel = ""
+    for tok in _PARALLEL_TOKENS:
+        if tok in t:
+            parallel = tok.replace(" ", "-").replace("/", "-")
+            break
+    # Require year; card# strongly preferred. Without card# AND without parallel, signature is too weak.
     if not year:
         return ""
-    parts = [year, set_token, num, grade]
-    return "|".join(p for p in parts if p)
+    parts = [year, set_token, parallel, num, grade]
+    sig = "|".join(p for p in parts if p)
+    # If we only have year+grade (no set/parallel/num), return empty so we don't over-group
+    if not (set_token or parallel or num):
+        return ""
+    return sig
 
 EBAY_TOKEN_URL = (
     "https://api.ebay.com/identity/v1/oauth2/token"
@@ -989,6 +1006,87 @@ async def my_listings(user: dict = Depends(get_current_user)):
     resp_xml = await _call_trading_api("GetMyeBaySelling", xml)
     items = _parse_active_listings_xml(resp_xml)
     return {"count": len(items), "items": items}
+
+
+# ---------------- Hot Deals (Pro+) ----------------
+_HOT_QUERIES = [
+    "Michael Jordan PSA 10",
+    "LeBron James Topps Chrome PSA 10",
+    "Mike Trout Rookie PSA 10",
+    "Shohei Ohtani Rookie PSA 10",
+    "Tom Brady Rookie PSA",
+    "Pokemon Charizard PSA 10",
+    "Luka Doncic Prizm PSA 10",
+    "Patrick Mahomes Rookie PSA 10",
+]
+_HOT_CACHE: Dict[str, Any] = {"at": None, "data": None}
+_HOT_TTL_SEC = 180
+
+
+async def _scan_hot_deals() -> List[Dict[str, Any]]:
+    """Scan popular queries and return undervalued listings across all of them."""
+    async def _scan_one(q: str):
+        try:
+            raw = await ebay.search(query=q, sort="newlyListed", limit=20, buying_options="FIXED_PRICE")
+            return q, ebay.parse(raw)
+        except Exception as e:
+            logger.warning(f"hot-deals scan fail for '{q}': {e}")
+            return q, []
+
+    pairs = await asyncio.gather(*[_scan_one(q) for q in _HOT_QUERIES])
+
+    deals: List[Dict[str, Any]] = []
+    for q, listings in pairs:
+        # per-card grouping within this query
+        groups: Dict[str, List[float]] = {}
+        for l in listings:
+            sig = card_signature(l.get("title") or "")
+            if sig and l.get("price") and "FIXED_PRICE" in (l.get("buying_options") or []):
+                groups.setdefault(sig, []).append(l["price"])
+        group_avg = {sig: round(sum(p) / len(p), 2) for sig, p in groups.items() if len(p) >= 2}
+
+        for l in listings:
+            sig = card_signature(l.get("title") or "")
+            avg = group_avg.get(sig)
+            if not avg or not l.get("price"):
+                continue
+            discount = (1 - l["price"] / avg) * 100
+            # Filter: meaningful (≥20%) but not absurd (≤80%, likely mis-grouping)
+            if 20 <= discount <= 80:
+                deals.append({
+                    "item_id": l["item_id"],
+                    "title": l["title"],
+                    "price": l["price"],
+                    "card_avg": avg,
+                    "discount_pct": round(discount, 1),
+                    "savings": round(avg - l["price"], 2),
+                    "image_url": l["image_url"],
+                    "item_web_url": l["item_web_url"],
+                    "condition": l.get("condition"),
+                    "comp_count": len(groups.get(sig, [])),
+                    "query": q,
+                })
+
+    deals.sort(key=lambda d: d["discount_pct"], reverse=True)
+    return deals[:15]
+
+
+@api_router.get("/hot-deals")
+async def hot_deals(user: dict = Depends(get_current_user)):
+    plan = effective_plan(user)
+    if plan == "lite":
+        raise HTTPException(
+            402,
+            detail={"error": "plan_upgrade_required", "required_plan": "pro", "feature": "hot_deals"},
+        )
+    now = datetime.now(timezone.utc)
+    cached_at = _HOT_CACHE.get("at")
+    if cached_at and (now - cached_at).total_seconds() < _HOT_TTL_SEC and _HOT_CACHE.get("data") is not None:
+        return {"deals": _HOT_CACHE["data"], "cached": True, "generated_at": cached_at.isoformat()}
+    data = await _scan_hot_deals()
+    _HOT_CACHE["at"] = now
+    _HOT_CACHE["data"] = data
+    return {"deals": data, "cached": False, "generated_at": now.isoformat()}
 
 
 # ---------------- Root ----------------

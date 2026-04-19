@@ -3,8 +3,10 @@ import { api } from "@/lib/api";
 import ListingCard from "@/components/ListingCard";
 import AIAnalyzer from "@/components/AIAnalyzer";
 import ProfitCalculator from "@/components/ProfitCalculator";
+import HotDealsBar from "@/components/HotDealsBar";
 import { Search, SlidersHorizontal, RefreshCcw, Sparkles, Calculator } from "lucide-react";
 import { toast } from "sonner";
+import { useOutletContext } from "react-router-dom";
 
 const GRADES = ["Any", "PSA 10", "PSA 9", "PSA 8", "BGS 9.5", "BGS 9", "SGC 10", "SGC 9.5", "Raw"];
 const SORTS = [
@@ -30,6 +32,9 @@ const PRESETS = [
 ];
 
 export default function Dashboard() {
+    const ctx = useOutletContext() || {};
+    const user = ctx.user;
+    const plan = user?.plan || "lite";
     const [query, setQuery] = useState("");
     const [grade, setGrade] = useState("Any");
     const [priceMin, setPriceMin] = useState("");
@@ -133,6 +138,9 @@ export default function Dashboard() {
 
     return (
         <div className="px-4 lg:px-6 py-6">
+            {/* Hot Deals Bar (Pro+) */}
+            <HotDealsBar plan={plan} />
+
             {/* Search Bar */}
             <form onSubmit={onSubmit} className="mb-6" data-testid="search-form">
                 <div className="flex flex-col lg:flex-row gap-3">
