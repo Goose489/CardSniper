@@ -79,6 +79,45 @@ def affiliate_wrap(url: Optional[str]) -> Optional[str]:
     except Exception:
         return url
 
+
+# -------- Card signature extraction (per-card comps grouping) --------
+import re as _re
+
+_YEAR_RE = _re.compile(r"\b(19[5-9]\d|20\d{2})\b")
+_GRADE_RE = _re.compile(r"\b(PSA|BGS|SGC|CGC|CSG|HGA)\s*(?:GEM\s*MINT\s*)?(\d+(?:\.\d)?)\b", _re.I)
+_CARDNUM_RE = _re.compile(r"(?:#|No\.?\s*|Card\s*#?)\s*([A-Z]{0,4}-?\d{1,4}[A-Z]?)\b", _re.I)
+# Common sports-card set keywords to group variants
+_SET_TOKENS = [
+    "topps chrome", "topps update", "topps heritage", "topps", "bowman chrome", "bowman draft",
+    "bowman", "panini prizm", "prizm", "panini mosaic", "mosaic", "panini select", "select",
+    "panini donruss", "donruss", "panini optic", "optic", "fleer", "upper deck", "stadium club",
+    "finest", "skybox", "hoops", "contenders", "national treasures", "immaculate", "flawless",
+    "allen ginter", "gypsy queen", "refractor", "rookie",
+]
+
+def card_signature(title: str) -> str:
+    """Extract a signature that identifies the SAME card across listings.
+    Combines (year, set_token, card_number, grade). Used to group comps per-card."""
+    if not title:
+        return ""
+    t = title.lower()
+    year_m = _YEAR_RE.search(t)
+    year = year_m.group(1) if year_m else ""
+    grade_m = _GRADE_RE.search(title)
+    grade = f"{grade_m.group(1).upper()}{grade_m.group(2)}" if grade_m else "RAW"
+    num_m = _CARDNUM_RE.search(title)
+    num = num_m.group(1).upper() if num_m else ""
+    set_token = ""
+    for tok in _SET_TOKENS:
+        if tok in t:
+            set_token = tok.replace(" ", "-")
+            break
+    # Require at least year + grade for a valid signature
+    if not year:
+        return ""
+    parts = [year, set_token, num, grade]
+    return "|".join(p for p in parts if p)
+
 EBAY_TOKEN_URL = (
     "https://api.ebay.com/identity/v1/oauth2/token"
     if EBAY_ENV == "production"
@@ -402,11 +441,28 @@ async def search_cards(
     bin_prices = [l["price"] for l in listings if l.get("price") and "FIXED_PRICE" in (l.get("buying_options") or [])]
     market_avg = round(sum(bin_prices) / len(bin_prices), 2) if bin_prices else None
 
+    # Per-card (signature-based) grouping for more accurate comps
+    groups: Dict[str, Dict[str, Any]] = {}
+    for l in listings:
+        sig = card_signature(l.get("title") or "")
+        if not sig or not l.get("price"):
+            continue
+        g = groups.setdefault(sig, {"prices": [], "bin_prices": []})
+        g["prices"].append(l["price"])
+        if "FIXED_PRICE" in (l.get("buying_options") or []):
+            g["bin_prices"].append(l["price"])
+    # Reduce to avg per group (prefer BIN prices if available, need ≥2 samples to be meaningful)
+    for sig, g in groups.items():
+        src = g["bin_prices"] if len(g["bin_prices"]) >= 2 else g["prices"]
+        g["avg"] = round(sum(src) / len(src), 2) if src else None
+        g["count"] = len(g["prices"])
+
     # Sold comps (recent) from Finding API
     sold_items: List[Dict[str, Any]] = []
     sold_avg = None
     sold_low = None
     sold_high = None
+    sold_groups: Dict[str, List[float]] = {}
     if not isinstance(sold_raw, Exception):
         sold_items = ebay.parse_sold(sold_raw)
         sold_prices = [s["price"] for s in sold_items if s.get("price")]
@@ -415,12 +471,29 @@ async def search_cards(
             sold_avg = round(sum(sold_prices) / len(sold_prices), 2)
             sold_low = round(sold_prices_sorted[0], 2)
             sold_high = round(sold_prices_sorted[-1], 2)
+        # Per-card sold groups
+        for s in sold_items:
+            sig = card_signature(s.get("title") or "")
+            if sig and s.get("price"):
+                sold_groups.setdefault(sig, []).append(s["price"])
 
-    # Prefer sold_avg as the benchmark for "undervalued" flag when available
-    benchmark = sold_avg or market_avg
+    # Assign per-card benchmarks (sold group avg > active group avg > overall sold_avg > overall market_avg)
     for l in listings:
-        l["market_avg"] = market_avg
-        l["sold_avg"] = sold_avg
+        sig = card_signature(l.get("title") or "")
+        grp = groups.get(sig, {})
+        card_market_avg = grp.get("avg")
+        card_sold_prices = sold_groups.get(sig, [])
+        card_sold_avg = round(sum(card_sold_prices) / len(card_sold_prices), 2) if card_sold_prices else None
+
+        # Benchmark priority for undervalued flag
+        benchmark = card_sold_avg or card_market_avg or sold_avg or market_avg
+
+        l["card_signature"] = sig
+        l["card_market_avg"] = card_market_avg
+        l["card_sold_avg"] = card_sold_avg
+        l["card_comp_count"] = grp.get("count", 0)
+        l["market_avg"] = card_market_avg or market_avg  # Prefer per-card, fallback to query avg
+        l["sold_avg"] = card_sold_avg or sold_avg
         if benchmark and l.get("price"):
             ratio = l["price"] / benchmark
             l["is_undervalued"] = ratio <= 0.80
@@ -436,6 +509,7 @@ async def search_cards(
         "sold_low": sold_low,
         "sold_high": sold_high,
         "sold_count": len(sold_items),
+        "signature_groups": len(groups),
         "query": query,
         "total": len(listings),
     }

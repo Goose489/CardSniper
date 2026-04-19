@@ -96,7 +96,10 @@ export default function ListingCard({ listing, onAnalyze, onWatch, onTrack }) {
                     </div>
                     <div className="text-right">
                         <div className="font-mono text-[9px] tracking-[0.2em] uppercase text-neutral-500">
-                            {listing.sold_avg ? "Sold Avg" : "Mkt Avg"}
+                            {listing.sold_avg ? "Sold Avg" : "Card Avg"}
+                            {listing.card_comp_count > 1 && (
+                                <span className="text-neutral-600"> ({listing.card_comp_count})</span>
+                            )}
                         </div>
                         <div className="font-heading font-bold text-sm text-neutral-300">
                             {listing.sold_avg
